@@ -18,6 +18,18 @@ function localeOptions(current) {
   return [{ label: 'Raspberry Pi default', value: '' }, ...list.map((l) => ({ label: `${l}: ${sample(l)}`, value: l }))];
 }
 
+function formatCurrentTime(timestamp, timezone) {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: timezone,
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+    }).format(timestamp);
+  } catch {
+    return new Date(timestamp).toLocaleString();
+  }
+}
+
 const SCREEN_TIMEOUTS = [
   { label: 'Never', value: 0 },
   { label: '1 minute', value: 60 },
@@ -102,12 +114,22 @@ export default function SystemTab({ state, statics, send }) {
   return (
     <Masonry>
       <Group title="Time" key="time">
-        <Dropdown label="Time Zone:" placeholder="Select"
-          options={statics.timezones.map((t) => ({ label: t, value: t }))}
-          value={tz ?? statics.timezone} onChange={setTz} />
-        <Button label="Set Time Zone" onClick={() => send('applyTimezone', { tz: tz ?? statics.timezone })} />
-        <TextInput label="Adjust System Time Manually" value={ui.systemTime} onCommit={(v) => send('setSystemTime', { value: v })} />
-        <Text value={ui.timeStatus} layout="col-center" />
+        {!state.dockerMode && (
+          <>
+            <Dropdown label="Time Zone:" placeholder="Select"
+              options={statics.timezones.map((t) => ({ label: t, value: t }))}
+              value={tz ?? statics.timezone} onChange={setTz} />
+            <Button label="Set Time Zone" onClick={() => send('applyTimezone', { tz: tz ?? statics.timezone })} />
+            <TextInput label="Adjust System Time Manually" value={ui.systemTime} onCommit={(v) => send('setSystemTime', { value: v })} />
+            <Text value={ui.timeStatus} layout="col-center" />
+          </>
+        )}
+        {state.dockerMode && (
+          <>
+            <Text label="Time Zone" value={statics.timezone || 'Unknown'} layout="row-spread" />
+            <Text label="Current Time" value={formatCurrentTime(state.now, statics.timezone)} layout="row-spread" />
+          </>
+        )}
       </Group>
 
       <Group title="Tilt Pi Display Units" key="units">
@@ -138,21 +160,25 @@ export default function SystemTab({ state, statics, send }) {
       </Group>
 
       <Group title="App Admin (Tilt Pi)" key="admin">
-        <Button label="Update App" onClick={() => send('updateApp')} />
+        {!state.dockerMode && <Button label="Update App" onClick={() => send('updateApp')} />}
         <Text label={'Current Version: ' + ui.version.name} value={ui.version.notes} layout="col-center" />
         <Text label={ui.latest.label} value={ui.latest.text} layout={'col-center latest' + (ui.latest.enabled ? '' : ' disabled')} />
-        <TextInput label='Beta Testing (enter "tiltpi-dev" to test)' value="" onCommit={(v) => send('betaTest', { branch: v })} />
+        {!state.dockerMode && (
+          <TextInput label='Beta Testing (enter "tiltpi-dev" to test)' value="" onCommit={(v) => send('betaTest', { branch: v })} />
+        )}
       </Group>
 
-      <Group title="Dashboard Link (local URL)" key="link">
-        <Text label="Tilt Pi Local IP Address Link" value={ui.ipLink} layout="col-center" />
-        <Text label="Tilt Pi Local Hostname Link" value={ui.hostnameLink} layout="col-center" />
-        <Text label="Local Name Check" layout="col-center"
-          value={<><span className={'ranger-light ' + LIGHT[String(ui.mdns?.ok ?? undefined)]} />{ui.mdns?.text}</>} />
-        <Button label="Test & Reset Local Name" icon="refresh" onClick={() => send('testMdns')} />
-        <Button label="Reset Link to tiltpi.local:1880/ui" onClick={() => send('setHostname', { name: 'tiltpi' })} />
-        <TextInput label="Set New Hostname (ex. tiltpi-north)" value="" onCommit={(v) => send('setHostname', { name: v })} />
-      </Group>
+      {!state.dockerMode && (
+        <Group title="Dashboard Link (local URL)" key="link">
+          <Text label="Tilt Pi Local IP Address Link" value={ui.ipLink} layout="col-center" />
+          <Text label="Tilt Pi Local Hostname Link" value={ui.hostnameLink} layout="col-center" />
+          <Text label="Local Name Check" layout="col-center"
+            value={<><span className={'ranger-light ' + LIGHT[String(ui.mdns?.ok ?? undefined)]} />{ui.mdns?.text}</>} />
+          <Button label="Test & Reset Local Name" icon="refresh" onClick={() => send('testMdns')} />
+          <Button label="Reset Link to tiltpi.local:1880/ui" onClick={() => send('setHostname', { name: 'tiltpi' })} />
+          <TextInput label="Set New Hostname (ex. tiltpi-north)" value="" onCommit={(v) => send('setHostname', { name: v })} />
+        </Group>
+      )}
 
       {/* One layout block so the Tilt Pico group always sits right above the Tilt Pi one. */}
       <div className="group-stack" key="range">
@@ -167,17 +193,19 @@ export default function SystemTab({ state, statics, send }) {
         </Group>
       </div>
 
-      <Group title="Raspberry Pi" key="pi">
-        <Dropdown label="Screen Auto Off" placeholder="Select Time Out" options={SCREEN_TIMEOUTS}
-          value={g.screenTimeout} onChange={(v) => send('setScreenTimeout', { value: v })} />
-        <Slider label="Screen Zoom" min={0.5} max={3} step={0.1} value={g.screenZoom}
-          onInput={setZoom} onCommit={(v) => { setZoom(null); send('setScreenZoom', { value: v }); }} />
-        <Text label="Zoom:" value={`${zoom ?? g.screenZoom}x`} layout="row-left" />
-        <Button label="BT Stability Fix for RPi3" icon="bluetooth" onClick={() => send('btFix')} />
-        <Button label="Revert BT Stability Fix for RPi3" icon="restore" onClick={() => send('btRevert')} />
-        <Button label="Restart" icon="refresh" onClick={() => send('reboot')} />
-        <Button label="Shutdown" icon="power" onClick={() => send('shutdown')} />
-      </Group>
+      {!state.dockerMode && (
+        <Group title="Raspberry Pi" key="pi">
+          <Dropdown label="Screen Auto Off" placeholder="Select Time Out" options={SCREEN_TIMEOUTS}
+            value={g.screenTimeout} onChange={(v) => send('setScreenTimeout', { value: v })} />
+          <Slider label="Screen Zoom" min={0.5} max={3} step={0.1} value={g.screenZoom}
+            onInput={setZoom} onCommit={(v) => { setZoom(null); send('setScreenZoom', { value: v }); }} />
+          <Text label="Zoom:" value={`${zoom ?? g.screenZoom}x`} layout="row-left" />
+          <Button label="BT Stability Fix for RPi3" icon="bluetooth" onClick={() => send('btFix')} />
+          <Button label="Revert BT Stability Fix for RPi3" icon="restore" onClick={() => send('btRevert')} />
+          <Button label="Restart" icon="refresh" onClick={() => send('reboot')} />
+          <Button label="Shutdown" icon="power" onClick={() => send('shutdown')} />
+        </Group>
+      )}
     </Masonry>
   );
 }
