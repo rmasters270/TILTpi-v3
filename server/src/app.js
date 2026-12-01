@@ -119,13 +119,13 @@ export class TiltPiApp extends EventEmitter {
   async start() {
     const { migrated } = this.settings.load();
     if (migrated) console.log('[settings] imported legacy Node-RED settings');
-    sys.writeKioskConfig(this.config.dataDir, this.settings.global);
+    if (!this.config.dockerMode) sys.writeKioskConfig(this.config.dataDir, this.settings.global);
     this.local.init();
     this.snapshot.start();
     this.rangeBoost.start();
     this.picos.start();
     this.usb.start().catch((e) => console.warn('[usb]', e.message));
-    importWifi(this.config.bootDir).catch((e) => console.warn('[wifi]', e.message));
+    if (!this.config.dockerMode) importWifi(this.config.bootDir).catch((e) => console.warn('[wifi]', e.message));
     // SETUP.html's time zone/locale are applied before any reading is timestamped or formatted.
     const setup = peekCloudLogSetup(this.config.bootDir);
     await this.#applyTimezone(setup.Timezone);
@@ -134,13 +134,15 @@ export class TiltPiApp extends EventEmitter {
     this.#every(1000, () => this.tick());
     this.#every(60000, () => this.refreshSystemTime(), true);
     this.#every(86400000, () => this.refreshLatestRelease(), true);
-    setTimeout(() => this.refreshLinks(), 10000).unref?.();
-    if (!this.config.dryRun) {
-      // Local name self-check (see system/mdns.js); first one after avahi has had time to start.
-      setTimeout(() => this.mdns.testAndReset(), 60000).unref?.();
-      this.#every(MDNS_CHECK_MS, () => this.mdns.testAndReset());
+    if (!this.config.dockerMode) {
+      setTimeout(() => this.refreshLinks(), 10000).unref?.();
+      if (!this.config.dryRun) {
+        // Local name self-check (see system/mdns.js); first one after avahi has had time to start.
+        setTimeout(() => this.mdns.testAndReset(), 60000).unref?.();
+        this.#every(MDNS_CHECK_MS, () => this.mdns.testAndReset());
+      }
+      this.refreshLinks();
     }
-    this.refreshLinks();
 
     if (this.scanner) {
       this.scanner.on('scan', (scan) => this.onRawScan(scan));
@@ -205,6 +207,7 @@ export class TiltPiApp extends EventEmitter {
    * local time without a restart.
    */
   async #applyTimezone(tz) {
+    if (this.config.dockerMode) return;
     if (typeof tz !== 'string' || !tz || tz === sys.currentTimezone()) return;
     const r = await sys.setTimezone(tz);
     if (r.code !== 0) return console.warn(`[provisioning] could not set time zone "${tz}":`, r.stderr);
@@ -328,6 +331,7 @@ export class TiltPiApp extends EventEmitter {
       ),
       rangerStatus: this.rangeBoost.status,
       picos: this.picos.list(),
+      dockerMode: this.config.dockerMode,
     };
   }
 
@@ -469,6 +473,7 @@ export class TiltPiApp extends EventEmitter {
 
     // ---- System tab
     async applyTimezone({ tz }) {
+      if (this.#dockerDisabled('Time zone changes')) return;
       const r = await sys.setTimezone(tz);
       if (r.code !== 0) return this.toast({ topic: 'Error', message: r.stderr });
       // Legacy needed a restart; applying it to this process too makes it take effect now.
@@ -478,6 +483,7 @@ export class TiltPiApp extends EventEmitter {
       this.toast({ topic: 'Time Zone', message: `Time zone set to ${tz}` });
     },
     async setSystemTime({ value }) {
+      if (this.#dockerDisabled('System time changes')) return;
       const r = await sys.setSystemTime(value);
       if (r.code === 0) this.toast({ topic: 'System Time Updated', message: r.stdout.trim() });
       else this.toast({ message: r.stderr.trim() });
@@ -514,17 +520,20 @@ export class TiltPiApp extends EventEmitter {
       this.readings.reset(); // legacy: temporary 5 s display timeout to rebuild the slots
     },
     async updateApp() {
+      if (this.#dockerDisabled('App updates')) return;
       this.toast({ topic: 'Update', message: 'Downloading update. Tilt Pi will restart when finished.' });
       const r = await startUpdate(this.config.appDir);
       if (r.code !== 0) this.toast({ topic: 'Update failed', message: r.stderr });
     },
     async betaTest({ branch }) {
+      if (this.#dockerDisabled('App updates')) return;
       if (!branch) return;
       this.toast({ topic: 'Update', message: `Installing branch "${branch}". Tilt Pi will restart when finished.` });
       const r = await startUpdate(this.config.appDir, branch);
       if (r.code !== 0) this.toast({ topic: 'Update failed', message: r.stderr });
     },
     async setHostname({ name }) {
+      if (this.#dockerDisabled('Hostname changes')) return;
       name = String(name ?? '').trim();
       if (!sys.HOSTNAME_RE.test(name)) {
         return this.toast({ topic: 'Error: Characters not valid.', message: 'Use only numbers, letters, or dashes.' });
@@ -539,21 +548,26 @@ export class TiltPiApp extends EventEmitter {
       });
     },
     async testMdns() {
+      if (this.#dockerDisabled('Local name checks')) return;
       const s = await this.mdns.testAndReset();
       this.toast({ topic: s.ok ? 'Local Name' : 'Alert', message: s.text });
     },
     async reboot() {
+      if (this.#dockerDisabled('Host restarts')) return;
       this.toast({ message: 'Restarting...' });
       await sys.reboot();
     },
     async shutdown() {
+      if (this.#dockerDisabled('Host shutdowns')) return;
       this.toast({ message: 'Shutting down...' });
       await sys.shutdown();
     },
     async btFix() {
+      if (this.#dockerDisabled('Bluetooth stability changes')) return;
       this.#btFixResult(await sys.btStabilityFix());
     },
     async btRevert() {
+      if (this.#dockerDisabled('Bluetooth stability changes')) return;
       this.#btFixResult(await sys.btStabilityRevert());
     },
     setRangeBoost({ value }) {
@@ -578,16 +592,27 @@ export class TiltPiApp extends EventEmitter {
       this.rangeBoost.removeHostname(String(name ?? ''));
     },
     setScreenZoom({ value }) {
+      if (this.#dockerDisabled('Kiosk display settings')) return;
       this.settings.setGlobal({ screenZoom: Number(value) });
       sys.writeKioskConfig(this.config.dataDir, this.settings.global);
       this.toast({ topic: 'Alert', message: 'Restart to Enable New Settings' });
     },
     setScreenTimeout({ value }) {
+      if (this.#dockerDisabled('Kiosk display settings')) return;
       this.settings.setGlobal({ screenTimeout: Number(value) });
       sys.writeKioskConfig(this.config.dataDir, this.settings.global);
       this.toast({ topic: 'Alert', message: 'Restart to Enable New Settings' });
     },
   };
+
+  #dockerDisabled(feature) {
+    if (!this.config.dockerMode) return false;
+    this.toast({
+      topic: 'Unavailable in Docker',
+      message: `${feature} are managed by the host and are not available in Docker.`,
+    });
+    return true;
+  }
 
   /** BT Stability Fix / Revert: config.txt written → restart needed; failed → say so. */
   #btFixResult(r) {

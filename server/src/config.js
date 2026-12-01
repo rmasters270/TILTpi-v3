@@ -16,6 +16,8 @@ export const config = {
   scanner: env.TILTPI_SCANNER || 'noble',
   // When true, privileged system commands (reboot, date -s, raspi-config...) are logged, not run.
   dryRun: env.TILTPI_DRY_RUN === '1',
+  // Container deployments do not manage the host OS or Raspberry Pi display.
+  dockerMode: env.TILTPI_DOCKER === '1',
   // Built React app.
   webDir: path.resolve(env.TILTPI_WEB_DIR || path.join(here, '../../web/dist')),
   // Repository used by "Update App" and the latest-release check.

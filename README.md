@@ -8,6 +8,7 @@ scanning done in JavaScript (noble) instead of the Python `aioblescan` process.
 - `web/` – React dashboard served at `http://<pi>:1880/ui` (look and layout of the old dashboard).
 - `docs/LEGACY_BEHAVIOR.md` – **the parity contract**: everything the old flow did, and every
   deliberate change. Read this before changing behavior.
+- `docs/DOCKER_SUPPORT.md` – implementation guide for Docker support.
 - `legacy/` – the original flow and SETUP page, used by the parity tests.
 - `deploy/` – systemd service, install and self-update scripts; `deploy/kiosk/` local-display launcher.
 - `dashboard/` – lightweight Tkinter display for low-memory Pis (Pi Zero W).
@@ -24,6 +25,58 @@ npm run dev                               # mock Tilts, dry-run system commands,
 cd ../web && npm install && npm run build # or `npm run dev` for hot reload (proxies to :1880)
 ```
 Open http://localhost:1880/ui.
+
+## Docker
+
+On Raspberry Pi, use 64-bit Raspberry Pi OS. The published image supports `arm64` and `amd64`.
+Create a `compose.yaml` file with the following content:
+
+```yaml
+services:
+  tiltpi:
+    image: ghcr.io/baronbrew/tiltpi-v3:latest
+    container_name: tiltpi
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      TZ: America/Los_Angeles
+    volumes:
+      - tiltpi-data:/data
+
+volumes:
+  tiltpi-data:
+    name: tiltpi-data
+```
+
+Start the container and follow its logs:
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose logs -f tiltpi
+```
+
+Open `http://<docker-host>:1880/ui`. The container uses host networking and Noble Bluetooth scanning by default.
+The `tiltpi-data` volume persists settings and CSV logs across container updates.
+
+Configure these environment variables in `compose.yaml` or a `.env` file alongside it:
+
+| Variable | Default | Description |
+|---|---|---|
+| `TZ` | `UTC` | Container time zone, using an IANA name such as `America/Los_Angeles`. |
+| `TILTPI_SCANNER` | `noble` | Set to `mock` to run with simulated Tilts instead of Bluetooth scanning. |
+
+`TILTPI_SCANNER` is an optional testing override and is intentionally omitted from the minimal
+Compose example. To use mock mode, add it under the service's `environment:` section.
+
+The image sets `TILTPI_DOCKER=1` and uses `/data` for persistent state; leave these image settings
+unchanged.
+
+Docker mode hides host OS controls and prevents timezone changes, app updates, Wi-Fi provisioning,
+mDNS actions, host restarts, and shutdown operations.
 
 ## Code map
 | Concern | File |
